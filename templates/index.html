@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Docx Translator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+</head>
+<body class="bg-gray-100 h-screen flex items-center justify-center font-sans">
+
+    <div class="bg-white p-10 rounded-2xl shadow-2xl w-full max-w-lg text-center transform transition-all hover:scale-105 duration-300">
+        <h1 class="text-3xl font-bold text-gray-800 mb-2">📄 Docx Translator</h1>
+        <p class="text-gray-500 mb-8">Translate to German while keeping the layout.</p>
+
+        <form id="uploadForm" action="/upload" method="post" enctype="multipart/form-data" class="space-y-6">
+            
+            <div id="dropZone" class="border-2 border-dashed border-blue-400 rounded-xl p-10 bg-blue-50 cursor-pointer hover:bg-blue-100 transition-colors relative">
+                <input type="file" name="file" id="fileInput" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer" accept=".docx" required>
+                <div class="flex flex-col items-center pointer-events-none">
+                    <i class="fas fa-cloud-upload-alt text-4xl text-blue-500 mb-3"></i>
+                    <p class="text-blue-700 font-semibold">Click or Drag file here</p>
+                    <p class="text-sm text-blue-400 mt-1">.docx files only</p>
+                </div>
+            </div>
+
+            <div id="fileInfo" class="hidden text-left bg-gray-50 p-3 rounded-lg border border-gray-200">
+                <p class="text-sm text-gray-700 truncate"><i class="fas fa-file-word text-blue-600 mr-2"></i><span id="fileName">filename.docx</span></p>
+            </div>
+
+            <button type="submit" id="submitBtn" class="w-full bg-blue-600 text-white font-bold py-3 px-4 rounded-xl hover:bg-blue-700 transition duration-300 shadow-md flex justify-center items-center">
+                <span>Translate & Download</span>
+                <i class="fas fa-arrow-right ml-2"></i>
+            </button>
+        </form>
+
+        <div id="loader" class="hidden mt-6">
+            <div class="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600 mx-auto"></div>
+            <p class="text-gray-500 text-sm mt-3">AI is translating... usually takes 10-30s</p>
+        </div>
+        
+        <div id="errorMsg" class="hidden mt-4 text-red-500 text-sm bg-red-50 p-2 rounded"></div>
+    </div>
+
+    <script>
+        const fileInput = document.getElementById('fileInput');
+        const fileInfo = document.getElementById('fileInfo');
+        const fileName = document.getElementById('fileName');
+        const form = document.getElementById('uploadForm');
+        const loader = document.getElementById('loader');
+        const submitBtn = document.getElementById('submitBtn');
+        const errorMsg = document.getElementById('errorMsg');
+
+        fileInput.addEventListener('change', function(e) {
+            if (this.files && this.files[0]) {
+                fileInfo.classList.remove('hidden');
+                fileName.textContent = this.files[0].name;
+            }
+        });
+
+        form.addEventListener('submit', async function(e) {
+            e.preventDefault();
+
+            // Show loader
+            submitBtn.classList.add('hidden');
+            loader.classList.remove('hidden');
+            errorMsg.classList.add('hidden');
+
+            const formData = new FormData(form);
+
+            try {
+                // Upload file
+                const uploadResponse = await fetch('/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const uploadData = await uploadResponse.json();
+
+                if (!uploadResponse.ok) {
+                    throw new Error(uploadData.error + (uploadData.details ? ': ' + uploadData.details.join(', ') : ''));
+                }
+
+                const jobId = uploadData.job_id;
+                console.log('Job started:', jobId, uploadData);
+
+                // Update loader text with stats
+                const stats = uploadData.stats || {};
+                const loaderText = document.querySelector('#loader p');
+                loaderText.innerHTML = `Translating ${stats.paragraphs || '?'} paragraphs, ${stats.images || 0} images...<br><span id="progressPercent">0%</span>`;
+
+                // Listen for progress updates via Server-Sent Events
+                const eventSource = new EventSource(`/progress/${jobId}`);
+
+                eventSource.onmessage = function(event) {
+                    const data = JSON.parse(event.data);
+                    console.log('Progress update:', data);
+
+                    if (data.error) {
+                        throw new Error(data.error);
+                    }
+
+                    // Update progress percentage
+                    const progressPercent = document.getElementById('progressPercent');
+                    if (progressPercent) {
+                        progressPercent.textContent = data.progress + '%';
+                    }
+
+                    // Check if completed
+                    if (data.status === 'completed') {
+                        eventSource.close();
+                        // Trigger download
+                        window.location.href = `/download/${jobId}`;
+
+                        // Reset UI after a delay
+                        setTimeout(() => {
+                            loader.classList.add('hidden');
+                            submitBtn.classList.remove('hidden');
+                            fileInfo.classList.add('hidden');
+                            form.reset();
+                        }, 1000);
+                    } else if (data.status === 'failed') {
+                        eventSource.close();
+                        throw new Error(data.error || 'Translation failed');
+                    }
+                };
+
+                eventSource.onerror = function(err) {
+                    console.error('EventSource error:', err);
+                    eventSource.close();
+                    throw new Error('Connection to server lost');
+                };
+
+            } catch (error) {
+                console.error('Error:', error);
+                errorMsg.textContent = error.message || 'An error occurred during translation';
+                errorMsg.classList.remove('hidden');
+                loader.classList.add('hidden');
+                submitBtn.classList.remove('hidden');
+            }
+        });
+    </script>
+</body>
+</html>
